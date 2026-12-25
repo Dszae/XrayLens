@@ -2,6 +2,9 @@
 name = "XrayLens"
 version = "0.1.0"
 edition = "2021"
+description = "See through your windows with a live round lens"
+license = "MIT"
+repository = "https://github.com/Dszae/XrayLens"
 publish = false
 
 [dependencies.windows]

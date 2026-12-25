@@ -168,7 +168,6 @@ impl Lens {
         DEPTH.store(depth, Relaxed);
 
         let [x, y, w, h] = [SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN].map(|m| GetSystemMetrics(m));
-        SetWindowPos(self.glass, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE)?;
 
         let shown = &all[front..];
         // Compares what was asked for, so a window that can't be shown isn't retried every frame.
@@ -198,9 +197,10 @@ impl Lens {
         self.clip.SetBottom2((top - y + self.size) as f32)?;
         self.device.Commit()?;
         SetWindowPos(self.ring, Some(HWND_TOPMOST), left, top, self.size, self.size, SWP_NOACTIVATE)?;
+        SetWindowPos(self.glass, Some(self.ring), x, y, w, h, SWP_NOACTIVATE)?; // right below the ring, so it never flashes over it
         if !self.visible {
-            _ = ShowWindow(self.glass, SW_SHOWNOACTIVATE);
             _ = ShowWindow(self.ring, SW_SHOWNOACTIVATE);
+            _ = ShowWindow(self.glass, SW_SHOWNOACTIVATE);
             self.visible = true;
         }
         Ok(())
