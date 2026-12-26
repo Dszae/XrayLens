@@ -25,13 +25,15 @@ You're writing code and the tutorial is buried under your editor. Or you need on
 | **Scroll up** | Come back |
 | Let go | Close the lens |
 
-There's no installer and no account, and it never connects to the internet. Run the exe, leave its console window minimized, and close that window to quit.
+There's no installer and no account, and it never connects to the internet. Put the exe in a folder you'll keep and open it. A blue ring appears next to the clock (Windows may tuck it behind the **^** arrow).
+
+XrayLens starts with Windows from then on. To stop that, right-click the ring and untick **Start with Windows**. **Quit** is in the same menu. To remove XrayLens, untick that option, quit and delete the exe.
 
 The exe isn't code-signed, so Windows SmartScreen may warn you. Choose **More info**, then **Run anyway**, or [build it yourself](#build-it-yourself).
 
 ## How it works
 
-Everything is in one file, [`src/main.rs`](src/main.rs), under 300 lines of Rust. Three parts took some digging:
+The lens is in [`src/main.rs`](src/main.rs), under 300 lines of Rust, and the tray icon is in [`src/tray.rs`](src/tray.rs). Three parts took some digging:
 
 - **The picture is live.** Windows already keeps an up-to-date image of every open window, and DWM thumbnails can show it. XrayLens places one for each window behind the front one, exactly where the real window is, so there are no screenshots involved.
 - **The lens is round.** Normal thumbnails ignore `SetWindowRgn`, so you can't cut them to a circle. XrayLens gets them as DirectComposition visuals through an undocumented `dwmapi.dll` function (export 147) and puts a round clip on top.

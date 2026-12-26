@@ -4,12 +4,17 @@
 // that should show, each in its real place, and a round clip that follows the cursor. Ordinary thumbnails
 // can't be clipped to a circle (SetWindowRgn doesn't touch them), so these go through DirectComposition.
 
+#![windows_subsystem = "windows"]
+
+mod tray;
+
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
-use std::{ffi::c_void, mem::{size_of, transmute}, thread, time::Duration};
+use std::{env, ffi::c_void, mem::{size_of, transmute}, thread, time::Duration};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::{DirectComposition::*, Dwm::*, Gdi::*};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -76,6 +81,7 @@ unsafe extern "system" fn on_mouse(code: i32, message: WPARAM, data: LPARAM) -> 
 }
 
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if tray::handle(hwnd, message, l) { return LRESULT(0) }
     DefWindowProcW(hwnd, message, w, l)
 }
 
@@ -207,36 +213,50 @@ impl Lens {
     }
 }
 
-fn main() -> Result<()> {
-    unsafe {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
-        // On its own thread, because Windows holds up the real cursor until the hook answers.
-        thread::spawn(|| {
-            if let Err(e) = SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), GetModuleHandleW(None).ok().map(Into::into), 0) {
-                eprintln!("Scrolling won't work: {e}");
-            }
-            let mut message = MSG::default();
-            while GetMessageW(&mut message, None, 0, 0).0 > 0 {}
-        });
-        let mut lens = Lens::new()?;
-        println!("XrayLens is running.\n\nHold Ctrl + left Alt to see through the window under your cursor.\nScroll down to go deeper, up to come back.\nClose this window to quit.");
+// There's no console, so anything worth saying needs a box.
+fn tell(text: &str) { unsafe { MessageBoxW(None, &HSTRING::from(text), w!("XrayLens"), MB_OK | MB_SETFOREGROUND) }; }
 
-        let down = |key: VIRTUAL_KEY| GetAsyncKeyState(key.0 as i32) < 0;
-        loop {
-            let mut message = MSG::default();
-            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&message); }
-            let held = down(VK_CONTROL) && down(VK_LMENU);
-            if held && !HELD.swap(held, Relaxed) { DEPTH.store(1, Relaxed) }
-            if !held {
-                HELD.store(false, Relaxed);
-                lens.hide();
-                thread::sleep(Duration::from_millis(30));
-                continue;
-            }
-            // Fails for a moment when the screen locks or a display changes. Try again next frame.
-            if lens.update().is_err() { lens.hide() }
-            if DwmFlush().is_err() { thread::sleep(Duration::from_millis(16)) }
+fn main() {
+    if let Err(e) = unsafe { run() } { tell(&format!("XrayLens had to stop: {e}")) }
+}
+
+unsafe fn run() -> Result<()> {
+    let _single = CreateMutexW(None, true, w!("XrayLens"))?; // held until the process ends
+    if GetLastError() == ERROR_ALREADY_EXISTS {
+        tell("XrayLens is already running. Look for the blue ring next to the clock.\n\nHold Ctrl + left Alt to use it.");
+        return Ok(());
+    }
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
+    // On its own thread, because Windows holds up the real cursor until the hook answers.
+    thread::spawn(|| {
+        if let Err(e) = SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), GetModuleHandleW(None).ok().map(Into::into), 0) {
+            tell(&format!("Scrolling won't work: {e}"));
         }
+        let mut message = MSG::default();
+        while GetMessageW(&mut message, None, 0, 0).0 > 0 {}
+    });
+    let mut lens = Lens::new()?;
+    let owner = overlay(w!("XrayLensTray"), COLORREF(0), WINDOW_EX_STYLE(0))?; // never shown, it only receives the icon's clicks
+    tray::start(owner, !env::args().any(|a| a == tray::QUIET));
+
+    let down = |key: VIRTUAL_KEY| GetAsyncKeyState(key.0 as i32) < 0;
+    loop {
+        let mut message = MSG::default();
+        while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+            if message.message == WM_QUIT { return Ok(()) }
+            DispatchMessageW(&message);
+        }
+        let held = down(VK_CONTROL) && down(VK_LMENU);
+        if held && !HELD.swap(held, Relaxed) { DEPTH.store(1, Relaxed) }
+        if !held {
+            HELD.store(false, Relaxed);
+            lens.hide();
+            thread::sleep(Duration::from_millis(30));
+            continue;
+        }
+        // Fails for a moment when the screen locks or a display changes. Try again next frame.
+        if lens.update().is_err() { lens.hide() }
+        if DwmFlush().is_err() { thread::sleep(Duration::from_millis(16)) }
     }
 }
 
